@@ -2,11 +2,11 @@
 
 require_once __DIR__.'/../BaseCodePluginTestCase.php';
 
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB as Db;
 use Illuminate\Support\Facades\Event;
 use Lovata\OrdersShopaholic\Models\Order;
-use Lovata\OrdersShopaholic\Models\OrderPosition;
 
 /**
  * The replay applies only the latest 1C export of each order and wakes no
@@ -87,8 +87,9 @@ class ReplayOrdersFromOneCTest extends BaseCodePluginTestCase
         $iNextOrderID = $this->seedCheckoutOrder('260907-0011');
         file_put_contents($this->sDirectory.'/1cbitrix-next.xml', str_replace('<Номер>260907-0010</Номер>', '<Номер>260907-0011</Номер>', file_get_contents($this->fixturePath(self::FIXTURE_ORDER))));
         touch($this->sDirectory.'/1cbitrix-next.xml', time() - 1800);
-        Event::listen('eloquent.saving: '.OrderPosition::class, function (OrderPosition $obPosition) use ($iFailingOrderID) {
-            if ((int) $obPosition->order_id === $iFailingOrderID) {
+        $arFailingPositionIDList = Db::table('lovata_orders_shopaholic_order_positions')->where('order_id', $iFailingOrderID)->pluck('id')->all();
+        Db::listen(function (QueryExecuted $obQuery) use ($arFailingPositionIDList) {
+            if (str_starts_with($obQuery->sql, 'update "lovata_orders_shopaholic_order_positions"') && in_array(end($obQuery->bindings), $arFailingPositionIDList)) {
                 throw new RuntimeException('position save failed');
             }
         });

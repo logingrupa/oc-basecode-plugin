@@ -10,6 +10,8 @@ use Lovata\Toolbox\Traits\Helpers\TraitValidationHelper;
 use Lovata\BaseCode\Classes\Helper\OneC\Import1CHelper;
 use Lovata\BaseCode\Classes\Helper\OneC\ImportOrders;
 use Lovata\BaseCode\Classes\Parser\XMLObjectClass;
+use Lovata\OrdersShopaholic\Classes\Item\OrderItem;
+use Lovata\OrdersShopaholic\Classes\Item\OrderPositionItem;
 use Lovata\OrdersShopaholic\Classes\PromoMechanism\OrderPromoMechanismProcessor;
 use Lovata\OrdersShopaholic\Models\Order;
 use Lovata\OrdersShopaholic\Models\OrderPosition;
@@ -49,6 +51,9 @@ class ParseOrderItemFromOneC
 
     /** @var string[] 1C service line GUIDs no shipping type maps */
     protected $arUnmappedServiceIdList = [];
+
+    /** @var int[] ids of the positions the sync saved or created */
+    protected $arSavedPositionIdList = [];
 
     /**
      * Fire.
@@ -206,9 +211,12 @@ class ParseOrderItemFromOneC
         DB::beginTransaction();
 
         try {
+            // The 1C line totals already contain every discount the manager kept, nothing may be applied on top.
+            $this->obOrder->order_promo_mechanism()->delete();
             $bSynced = $this->mirrorOrderPositionList($this->arData['order_position_list']);
 
             if ($bSynced) {
+                $this->clearItemCache();
                 $this->updateOrderData();
             }
         } catch (\Throwable $obException) {
@@ -256,8 +264,6 @@ class ParseOrderItemFromOneC
             $this->obOrder->shipping_type_id = $this->iShippingTypeID;
         }
 
-        // The 1C line totals already contain every discount the manager kept, nothing may be applied on top.
-        $this->obOrder->order_promo_mechanism()->delete();
         $this->obOrder->reloadRelations('order_position');
         // The processor reads the unsaved shipping price, listeners of the save below get the final totals.
         OrderPromoMechanismProcessor::update($this->obOrder);
@@ -275,6 +281,7 @@ class ParseOrderItemFromOneC
     {
         $arMatchedPositionIdList = [];
         $arOrderPositionDataToAdd = [];
+        $this->arSavedPositionIdList = [];
 
         foreach ($arOrderPositionList as $arOrderPosition) {
             $sExternalId = $this->formatString(array_get($arOrderPosition, 'external_id'));
@@ -322,16 +329,18 @@ class ParseOrderItemFromOneC
 
             $arMatchedPositionIdList[] = $obOrderPosition->id;
 
+            if ($this->hasOneCNumbers($obOrderPosition, $fPrice, $fListPrice, $iQuantity)) {
+                continue;
+            }
+
             $obOrderPosition->price = $fPrice;
             $obOrderPosition->old_price = $fListPrice;
             $obOrderPosition->quantity = $iQuantity;
 
-            if ($obOrderPosition->isClean()) {
-                continue;
-            }
-
             try {
-                $obOrderPosition->save();
+                // Per-line listeners would rebuild the order totals on every line, updateOrderData() does it once.
+                $obOrderPosition->saveQuietly();
+                $this->arSavedPositionIdList[] = $obOrderPosition->id;
             } catch (ModelException $obModelException) {
                 Log::error($obModelException);
                 Result::setFalse()->setMessage($obModelException->getMessage());
@@ -346,6 +355,43 @@ class ParseOrderItemFromOneC
         $this->addOrderPositionList($arOrderPositionDataToAdd);
 
         return Result::status();
+    }
+
+    /**
+     * MySQL returns decimals as strings ('8.90'), Eloquent sees the float 8.9 as a change, so the stored numbers are compared rounded.
+     * @param OrderPosition $obOrderPosition
+     * @param float $fPrice
+     * @param float $fListPrice
+     * @param int $iQuantity
+     * @return bool
+     */
+    private function hasOneCNumbers(OrderPosition $obOrderPosition, float $fPrice, float $fListPrice, int $iQuantity): bool
+    {
+        return $this->isSameAmount($obOrderPosition->getRawOriginal('price'), $fPrice)
+            && $this->isSameAmount($obOrderPosition->getRawOriginal('old_price'), $fListPrice)
+            && (int) $obOrderPosition->getRawOriginal('quantity') === $iQuantity;
+    }
+
+    /**
+     * @param string|float|null $mStoredAmount
+     * @param float $fAmount
+     * @return bool
+     */
+    private function isSameAmount($mStoredAmount, float $fAmount): bool
+    {
+        return $mStoredAmount !== null && round((float) $mStoredAmount, 2) === round($fAmount, 2);
+    }
+
+    /**
+     * Drop the item cache the quiet position saves left behind.
+     */
+    private function clearItemCache()
+    {
+        foreach ($this->arSavedPositionIdList as $iPositionID) {
+            OrderPositionItem::clearCache($iPositionID);
+        }
+
+        OrderItem::clearCache($this->obOrder->id);
     }
 
     /**
@@ -443,7 +489,8 @@ class ParseOrderItemFromOneC
         try {
             $obOrderPosition = OrderPosition::create($arOrderPositionData);
             // create() takes price and old_price from the catalog and OrderPositionModelHandler rebuilds the Ид, the 1C values are written back.
-            $obOrderPosition->fill(array_only($arOrderPositionData, ['one_c_external_id', 'price', 'old_price', 'quantity']))->save();
+            $obOrderPosition->fill(array_only($arOrderPositionData, ['one_c_external_id', 'price', 'old_price', 'quantity']))->saveQuietly();
+            $this->arSavedPositionIdList[] = $obOrderPosition->id;
         } catch (ModelException $obException) {
             $this->processValidationError($obException);
 

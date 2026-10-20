@@ -43,7 +43,7 @@ class OrderPositionModelHandler
             $sOneCExternalId = $obOffer->product->external_id;
         }
         // If Product has only one offer -> fix Offer ID
-        if ($obOffer->product->offer->count() === 1) {
+        if ($obOffer->product->offer()->count() === 1) {
             $sOneCExternalId = $sOneCExternalId;
         } else {
             // Else proceed with default
