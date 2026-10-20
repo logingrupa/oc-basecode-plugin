@@ -109,7 +109,7 @@ class ParseOrderItemFromOneCTest extends BaseCodePluginTestCase
         $this->assertSame(49.21, round($obOrder->total_price_value, 2));
         $this->assertSame(5, $this->positionCount());
         $this->assertSame(0, $iSaveCount, 'the second run saves no position');
-        $this->assertSame([false], $arOrderChangedList, 'the unchanged order is still saved once, its afterSave listeners rewrite the order stat row');
+        $this->assertSame([false], $arOrderChangedList, 'the unchanged order is still saved once, so its afterSave listeners still run');
     }
 
     public function testMixedDocumentEndState(): void
@@ -593,6 +593,7 @@ class ParseOrderItemFromOneCTest extends BaseCodePluginTestCase
     public function testExceptionInsideTheSyncRollsBack(): void
     {
         $arData = $this->fixturePayload();
+        $arPositionListBefore = Db::table('lovata_orders_shopaholic_order_positions')->where('order_id', $this->iOrderID)->orderBy('id')->get()->all();
         $this->onPositionSave(function () {
             throw new RuntimeException('position save failed');
         });
@@ -605,7 +606,8 @@ class ParseOrderItemFromOneCTest extends BaseCodePluginTestCase
         }
 
         $this->assertSame(0, Db::transactionLevel());
-        $this->assertSame(6, $this->positionCount());
+        $this->assertEquals($arPositionListBefore, Db::table('lovata_orders_shopaholic_order_positions')->where('order_id', $this->iOrderID)->orderBy('id')->get()->all(), 'the written line is rolled back');
+        $this->assertSame(1, Db::table('lovata_orders_shopaholic_order_promo_mechanism')->where('order_id', $this->iOrderID)->count(), 'the promo rows deleted first come back');
         $this->assertFalse(Import1CHelper::instance()->status(), 'the 1C flag is off again after a sync that threw');
     }
 

@@ -385,7 +385,7 @@ class ParseOrderItemFromOneC
     /**
      * Drop the item cache the quiet position saves left behind.
      */
-    private function clearItemCache()
+    private function clearItemCache(): void
     {
         foreach ($this->arSavedPositionIdList as $iPositionID) {
             OrderPositionItem::clearCache($iPositionID);
