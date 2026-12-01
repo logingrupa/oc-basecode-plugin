@@ -29,3 +29,5 @@
   - A 1C document without a shipping line is free shipping, the sync sets the shipping price to 0. The checkout free shipping discount row is gone after a sync, so the old 4.00 came back.
 1.0.13:
   - 1C order sync deletes the order's promo rows before it writes the lines, saves lines without per-line listeners, skips lines that already hold the 1C numbers and recalculates the order once. A local 121-line order now syncs in about 2.5 s instead of 2 minutes. A new position counts its product's offers in SQL.
+1.0.14:
+  - The 1C position discount is the line discount, it is no longer multiplied by the quantity again. OrderPosition::discount_price_value is already old_price_value - price_value over the whole line, so every discounted line with a quantity above 1 was overstated by a factor of its own quantity: a 3 x 21.12 -> 16.90 line reported 37.98 instead of 12.66. Also formatted to 2 decimals like every other Сумма in the document.

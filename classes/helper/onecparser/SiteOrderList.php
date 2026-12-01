@@ -314,7 +314,7 @@ class SiteOrderList
 
         $this->obXMLWriter->startElement('Скидки'); // ## Скидки.
         $this->obXMLWriter->startElement('Скидка'); // ## Скидка.
-        $this->obXMLWriter->writeElement('Сумма', $obOrderPosition->discount_price_value * $obOrderPosition->quantity);
+        $this->obXMLWriter->writeElement('Сумма', number_format($obOrderPosition->discount_price_value, 2, '.', ''));
         $this->obXMLWriter->writeElement('УчтеноВСумме', 'true');
         $this->obXMLWriter->endElement(); // ### /Скидка.
         $this->obXMLWriter->endElement(); // ## /Скидки.
